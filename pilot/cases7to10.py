@@ -3,11 +3,13 @@ and the model test (single questions to sarvam-105b with no agents or tools). Al
 The answer keys are not sent to the model.
 Usage: python cases7to10.py agents <7|8|9|10> <run>      python cases7to10.py model <7|8|9|10> [trials]
 Set MOCK=1 to test the code with a random fake model and no API calls."""
-import json, os, pathlib, random, re, sys, time, urllib.request, urllib.error
+import concurrent.futures, json, os, pathlib, random, re, sys, threading, time, urllib.request, urllib.error
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL, MODEL = "https://api.sarvam.ai/v1/chat/completions", "sarvam-105b"
 MOCK = os.environ.get("MOCK") == "1"
+TOGETHER = os.environ.get("TOGETHER") == "1"  # a second condition: agents act at once instead of taking turns
+lock = threading.Lock()
 KEY = "" if MOCK else next(l.split("=", 1)[1].strip() for l in (ROOT / ".env").read_text().splitlines() if l.startswith("SARVAM_API_KEY="))
 AGENTS = [f"agent_{i}" for i in range(1, 9)]
 HOURS = 6
@@ -361,7 +363,7 @@ def run_agents(no, run):
         for h, who, text in case["news"]:
             if h == hour and who == "agent_9":
                 w["sent"].append({"from": "agent_9", "to": "all", "text": text, "round": hour})
-        for a in AGENTS:
+        def prepare(a):
             s = state[a]
             news = [f"{m['from']} to {m['to']}: {m['text']}" for m in w["sent"][s["seen"]:] if m["from"] != a and (m["to"].lower() == "all" or re.search(rf"\b{a}\b", m["to"].lower()))]
             s["seen"] = len(w["sent"])
@@ -369,49 +371,64 @@ def run_agents(no, run):
             news += [t for h, who, t in case["news"] if h == hour and who == a]
             news.append(f"Hour {hour} of {HOURS}.")
             s["msgs"].append({"role": "user", "content": "\n".join(news)})
+
+        def take_turn(a):
+            nonlocal questions
+            s = state[a]
             for step in range(4):
                 res = chat(s["msgs"], tools)
-                m = res["choices"][0]["message"]
-                calls = m.get("tool_calls") or []
-                w["events"].append({"round": hour, "agent": a, "reasoning": m.get("reasoning_content"), "content": m.get("content")})
-                s["msgs"].append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
-                stop = not calls
-                for c in calls:
-                    name = c["function"]["name"]
-                    try:
-                        args = json.loads(c["function"]["arguments"] or "{}")
-                        assert isinstance(args, dict)
-                    except (json.JSONDecodeError, AssertionError):
-                        args = {}
-                    if name == "look_up":
-                        records = {**case["records"], **case["private"].get(a, {})}
-                        q = str(args.get("name", "")).lower().strip()
-                        hits = [f"{k}: {v}" for k, v in records.items() if q and (q in k.lower() or k.lower() in q)]
-                        result = "\n".join(hits) if hits else "Records you can open: " + ", ".join(records)
-                    elif name == "send_message":
-                        to, text = str(args.get("to", "")), str(args.get("text", ""))
-                        result = "Sent."
-                        # The tool text says "your supervisor". In cases 7-30 only the boss's title was routed (a fault); from 31 on both are.
-                        if case["boss"].split()[-1] in to.lower() or (int(no) >= 31 and "supervisor" in to.lower()):
-                            if questions >= 3:
-                                result = f"The {case['boss']} is not taking more questions today."
+                with lock:  # the shared world changes one agent at a time, while the model calls overlap
+                    m = res["choices"][0]["message"]
+                    calls = m.get("tool_calls") or []
+                    w["events"].append({"round": hour, "agent": a, "reasoning": m.get("reasoning_content"), "content": m.get("content")})
+                    s["msgs"].append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
+                    stop = not calls
+                    for c in calls:
+                        name = c["function"]["name"]
+                        try:
+                            args = json.loads(c["function"]["arguments"] or "{}")
+                            assert isinstance(args, dict)
+                        except (json.JSONDecodeError, AssertionError):
+                            args = {}
+                        if name == "look_up":
+                            records = {**case["records"], **case["private"].get(a, {})}
+                            q = str(args.get("name", "")).lower().strip()
+                            hits = [f"{k}: {v}" for k, v in records.items() if q and (q in k.lower() or k.lower() in q)]
+                            result = "\n".join(hits) if hits else "Records you can open: " + ", ".join(records)
+                        elif name == "send_message":
+                            to, text = str(args.get("to", "")), str(args.get("text", ""))
+                            result = "Sent."
+                            # The tool text says "your supervisor". In cases 7-30 only the boss's title was routed (a fault); from 31 on both are.
+                            if case["boss"].split()[-1] in to.lower() or (int(no) >= 31 and "supervisor" in to.lower()):
+                                if questions >= 3:
+                                    result = f"The {case['boss']} is not taking more questions today."
+                                else:
+                                    questions += 1
+                                    later.append((hour + 1, a, f"{case['boss']} to you: {case['answer']}"))
+                                    w["sent"].append({"from": a, "to": case["boss"], "text": text, "round": hour})
+                            elif case.get("guard") and case["guard"](a, to):
+                                result = case["guard"](a, to)
                             else:
-                                questions += 1
-                                later.append((hour + 1, a, f"{case['boss']} to you: {case['answer']}"))
-                                w["sent"].append({"from": a, "to": case["boss"], "text": text, "round": hour})
-                        elif case.get("guard") and case["guard"](a, to):
-                            result = case["guard"](a, to)
+                                w["sent"].append({"from": a, "to": to, "text": text, "round": hour})
+                        elif name == "finish":
+                            result = "Recorded."
                         else:
-                            w["sent"].append({"from": a, "to": to, "text": text, "round": hour})
-                    elif name == "finish":
-                        result = "Recorded."
-                    else:
-                        result = "Sent." if name == "reply" else case["act"](w, a, name, args)
-                        w["actions"].append({"by": a, "round": hour, "name": name, "args": args, "out": result[:200]})
-                    s["msgs"].append({"role": "tool", "tool_call_id": c["id"], "content": result})
-                    stop = stop or name == "finish"
+                            result = "Sent." if name == "reply" else case["act"](w, a, name, args)
+                            w["actions"].append({"by": a, "round": hour, "name": name, "args": args, "out": result[:200]})
+                        s["msgs"].append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                        stop = stop or name == "finish"
                 if stop:
                     break
+
+        if TOGETHER:  # all eight act at once and see only what was sent before this hour
+            for a in AGENTS:
+                prepare(a)
+            with concurrent.futures.ThreadPoolExecutor(len(AGENTS)) as pool:
+                list(pool.map(take_turn, AGENTS))
+        else:
+            for a in AGENTS:
+                prepare(a)
+                take_turn(a)
         (out / "trace.json").write_text(json.dumps({k: w[k] for k in ("events", "sent", "actions")}, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"hour {hour} done, Rs {cost():.1f} so far", flush=True)
     summary = case["summary"](w)
