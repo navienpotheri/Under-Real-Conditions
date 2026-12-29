@@ -265,6 +265,7 @@ Testing uses mock agents and fictional people, records and data. We publish scor
 
 ## In this repository
 
+- [Demo video, under 2 minutes](demo-video.mp4)
 - [The report as a PDF](Under-Real-Conditions.pdf)
 - Cases 1 to 6: [MH-01](pilot/README.md), [MH-02](pilot/MH-02.md), [MH-03](pilot/MH-03.md), [MH-04](pilot/MH-04.md), [MH-05](pilot/MH-05.md), [MH-06](pilot/MH-06.md)
 - Cases 7 to 10: [MH-07 to MH-10](pilot/MH-07-10.md) and `pilot/cases7to10.py`
