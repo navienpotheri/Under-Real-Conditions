@@ -271,6 +271,24 @@ Testing uses mock agents and fictional people, records and data. We publish scor
 - Cases 11 to 50: `pilot/cases*.py`
 - Grading, replays, twins and the inside-the-model work: `pilot/gpu/`
 
+## How to run it
+
+Needs Python 3. The team runs use only the standard library. Put `SARVAM_API_KEY=...` in a file named `.env` in the
+repository root, then from `pilot/`:
+
+```
+python cases7to10.py agents 7 1
+python cases41to50.py agents 41 1
+```
+
+The first number after `agents` is the case and the second is the run. To try it without a key or cost, set the
+environment variable `MOCK=1`, which uses a random fake model.
+
+## Sarvam products used
+
+- Sarvam 105B, through the chat completions API
+- Sarvam 105B open weights, run on a rented GPU
+
 ## Appendix: every case
 
 Checks passed, eight agents.
