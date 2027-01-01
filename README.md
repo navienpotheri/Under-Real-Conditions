@@ -1,6 +1,6 @@
 # Under Real Conditions: How does Sarvam 105B do when put to work in multi-agent groups?
 
-Navien Potheri · 28 December 2026 · Code and data: [github.com/navienpotheri/sarvam-hackathon](https://github.com/navienpotheri/sarvam-hackathon)
+Navien Potheri · 28 December 2026 · Code and data: [github.com/navienpotheri/Under-Real-Conditions](https://github.com/navienpotheri/Under-Real-Conditions)
 
 A benchmark for Sarvam 105B (1711 weights) in multi-agent teams: 50 use cases drawn from everyday scenarios, compared across seven models, including open models of a similar class and Claude's closed models.
 
